@@ -1,1 +1,72 @@
-rest
+name: Build AR_V4 Embedded Archive Dylib
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build-ar-v4-dylib:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout AR_V4 repository
+        uses: actions/checkout@v4
+
+      - name: Extract archive and embed all clean files into C array
+        run: |
+          test -f Tum_Paket_ve_Offsetler.zip
+          mkdir -p work_raw work_clean work_payload out_artifacts
+
+          unzip -q -o Tum_Paket_ve_Offsetler.zip -d work_raw
+
+          cp -R work_raw/XO_SDK_IOS_4.7.0/SDK work_clean/SDK 2>/dev/null || true
+          test -f work_raw/rapor.txt && cp work_raw/rapor.txt work_clean/rapor.txt
+          test -d work_raw/extras && cp -R work_raw/extras work_clean/extras
+
+          find work_clean -name "__MACOSX" -exec rm -rf {} + 2>/dev/null || true
+          find work_clean -name "._*" -delete 2>/dev/null || true
+          find work_clean -name ".DS_Store" -delete 2>/dev/null || true
+
+          tar -cf work_payload/archive_payload.tar -C work_clean .
+          xxd -i work_payload/archive_payload.tar > work_payload/embedded_payload.h
+
+          cat << 'EOF' > work_payload/ar_v4_payload.mm
+          #import <Foundation/Foundation.h>
+          #include "embedded_payload.h"
+
+          FOUNDATION_EXPORT const unsigned char *ARV4EmbeddedTarData(size_t *outSize) {
+              if (outSize) {
+                  *outSize = work_payload_archive_payload_tar_len;
+              }
+              return work_payload_archive_payload_tar;
+          }
+          EOF
+
+      - name: Compile single arm64 dylib with AriosMenuKey.mm and embedded payload
+        run: |
+          test -f work_clean/extras/AriosMenuKey.mm
+          SDK_PATH=$(xcrun --sdk iphoneos --show-sdk-path)
+          clang++ \
+            -arch arm64 \
+            -isysroot "$SDK_PATH" \
+            -miphoneos-version-min=14.0 \
+            -fobjc-arc \
+            -dynamiclib \
+            -framework Foundation \
+            -framework UIKit \
+            -framework Metal \
+            -framework MetalKit \
+            -framework QuartzCore \
+            -framework Security \
+            work_clean/extras/AriosMenuKey.mm \
+            work_payload/ar_v4_payload.mm \
+            -o out_artifacts/AR_V4_Bundle.dylib
+
+      - name: Upload compiled dylib artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ar-v4-embedded-dylib
+          path: out_artifacts/AR_V4_Bundle.dylib
+          if-no-files-found: error
+
