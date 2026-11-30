@@ -1,19 +1,24 @@
-name: Build AR_V4 Embedded Archive Dylib
+name: Build Latest Archive Embedded UI Dylib
 
 on:
   push:
     branches: [ "main" ]
   workflow_dispatch:
 
+concurrency:
+  group: build-latest-archive-dylib-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build-ar-v4-dylib:
+  build-latest-dylib:
     runs-on: macos-latest
+    timeout-minutes: 10
 
     steps:
-      - name: Checkout AR_V4 repository
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract archive and embed all clean files into C array
+      - name: Extract latest archive and prepare embedded UI payload
         run: |
           test -f Tum_Paket_ve_Offsetler.zip
           mkdir -p work_raw work_clean work_payload out_artifacts
@@ -43,7 +48,7 @@ jobs:
           }
           EOF
 
-      - name: Compile single arm64 dylib with AriosMenuKey.mm and embedded payload
+      - name: Compile arm64 UI/Metal dylib
         run: |
           test -f work_clean/extras/AriosMenuKey.mm
           SDK_PATH=$(xcrun --sdk iphoneos --show-sdk-path)
@@ -61,12 +66,11 @@ jobs:
             -framework Security \
             work_clean/extras/AriosMenuKey.mm \
             work_payload/ar_v4_payload.mm \
-            -o out_artifacts/AR_V4_Bundle.dylib
+            -o out_artifacts/AR_V4_Latest.dylib
 
-      - name: Upload compiled dylib artifact
+      - name: Upload dylib artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ar-v4-embedded-dylib
-          path: out_artifacts/AR_V4_Bundle.dylib
+          name: ar-v4-latest-dylib
+          path: out_artifacts/AR_V4_Latest.dylib
           if-no-files-found: error
-
