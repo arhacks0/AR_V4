@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   build-ar-v5-dylib:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 15
 
     steps:
