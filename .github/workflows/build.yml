@@ -1,4 +1,4 @@
-name: Build Latest Archive Embedded UI Dylib
+name: Build AR_V5_SRC Single Dylib
 
 on:
   push:
@@ -6,71 +6,81 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: build-latest-archive-dylib-${{ github.ref }}
+  group: build-ar-v5-src-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build-latest-dylib:
-    runs-on: macos-latest
-    timeout-minutes: 10
+  build-ar-v5-dylib:
+    runs-on: macos-15
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract latest archive and prepare embedded UI payload
+      - name: Extract AR_V5_SRC.zip and clean macOS metadata
         run: |
-          test -f Tum_Paket_ve_Offsetler.zip
-          mkdir -p work_raw work_clean work_payload out_artifacts
+          test -f AR_V5_SRC.zip
+          rm -rf work_v5 out_v5
+          mkdir -p work_v5 out_v5
 
-          unzip -q -o Tum_Paket_ve_Offsetler.zip -d work_raw
+          unzip -q -o AR_V5_SRC.zip -d work_v5
+          find work_v5 -name "__MACOSX" -exec rm -rf {} + 2>/dev/null || true
+          find work_v5 -name "._*" -delete 2>/dev/null || true
+          find work_v5 -name ".DS_Store" -delete 2>/dev/null || true
 
-          cp -R work_raw/XO_SDK_IOS_4.7.0/SDK work_clean/SDK 2>/dev/null || true
-          test -f work_raw/rapor.txt && cp work_raw/rapor.txt work_clean/rapor.txt
-          test -d work_raw/extras && cp -R work_raw/extras work_clean/extras
+          test -d work_v5/AR_V5_SRC/src
+          test -d work_v5/AR_V5_SRC/include
+          ls -la work_v5/AR_V5_SRC
 
-          find work_clean -name "__MACOSX" -exec rm -rf {} + 2>/dev/null || true
-          find work_clean -name "._*" -delete 2>/dev/null || true
-          find work_clean -name ".DS_Store" -delete 2>/dev/null || true
-
-          tar -cf work_payload/archive_payload.tar -C work_clean .
-          xxd -i work_payload/archive_payload.tar > work_payload/embedded_payload.h
-
-          cat << 'EOF' > work_payload/ar_v4_payload.mm
-          #import <Foundation/Foundation.h>
-          #include "embedded_payload.h"
-
-          FOUNDATION_EXPORT const unsigned char *ARV4EmbeddedTarData(size_t *outSize) {
-              if (outSize) {
-                  *outSize = work_payload_archive_payload_tar_len;
-              }
-              return work_payload_archive_payload_tar;
-          }
-          EOF
-
-      - name: Compile arm64 UI/Metal dylib
+      - name: Compile Metal shader (optional) and single arm64 dylib
         run: |
-          test -f work_clean/extras/AriosMenuKey.mm
+          cd work_v5/AR_V5_SRC
           SDK_PATH=$(xcrun --sdk iphoneos --show-sdk-path)
+
+          if [ -f shaders/ARGlassMetal.metal ]; then
+            xcrun -sdk iphoneos metal \
+              -arch air64 \
+              -mios-version-min=15.0 \
+              -c shaders/ARGlassMetal.metal \
+              -o shaders/ARGlassMetal.air || true
+            if [ -f shaders/ARGlassMetal.air ]; then
+              xcrun -sdk iphoneos metallib \
+                shaders/ARGlassMetal.air \
+                -o shaders/ARGlassMetal.metallib || true
+            fi
+          fi
+
+          SRCS=$(find src -type f \( -name '*.cpp' -o -name '*.cp' -o -name '*.mm' \) | sort)
+          echo "Compiling source files:"
+          echo "$SRCS"
+
+          mkdir -p build
           clang++ \
             -arch arm64 \
             -isysroot "$SDK_PATH" \
-            -miphoneos-version-min=14.0 \
+            -miphoneos-version-min=15.0 \
+            -std=c++17 \
             -fobjc-arc \
-            -dynamiclib \
+            -O2 \
+            -Iinclude \
+            -shared \
             -framework Foundation \
             -framework UIKit \
             -framework Metal \
             -framework MetalKit \
             -framework QuartzCore \
-            -framework Security \
-            work_clean/extras/AriosMenuKey.mm \
-            work_payload/ar_v4_payload.mm \
-            -o out_artifacts/AR_V4_Latest.dylib
+            $SRCS \
+            -o build/ARIOS_47.dylib
 
-      - name: Upload dylib artifact
+          file build/ARIOS_47.dylib
+          ls -lh build/ARIOS_47.dylib
+
+      - name: Upload compiled dylib artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ar-v4-latest-dylib
-          path: out_artifacts/AR_V4_Latest.dylib
-          if-no-files-found: error
+          name: ARIOS_47_Full_Dylib
+          path: |
+            work_v5/AR_V5_SRC/build/ARIOS_47.dylib
+            work_v5/AR_V5_SRC/shaders/ARGlassMetal.metallib
+          if-no-files-found: warn
